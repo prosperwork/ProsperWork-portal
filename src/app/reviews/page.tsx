@@ -40,6 +40,17 @@ type Counts = {
   rejected: number;
 };
 
+function getInitials(name: string) {
+  const parts = name
+    .trim()
+    .replace(/^(mr|mrs|ms|miss|dr|prof|pastor|rev)\.?\s+/i, "")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "PW";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 function StarRow({ rating, size = 15 }: { rating: number; size?: number }) {
   return (
     <span
@@ -450,58 +461,79 @@ export default function WebsiteReviewsPage() {
                     gap: 12,
                   }}
                 >
-                  <div style={{ display: "grid", gap: 4 }}>
-                    <div
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                    <span
+                      aria-hidden="true"
                       style={{
-                        display: "flex",
+                        width: 40,
+                        height: 40,
+                        borderRadius: "999px",
+                        flexShrink: 0,
+                        display: "inline-flex",
                         alignItems: "center",
-                        gap: 8,
-                        flexWrap: "wrap",
+                        justifyContent: "center",
+                        background: "linear-gradient(135deg, #1c7a5d 0%, #135b45 100%)",
+                        color: "#ffffff",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        letterSpacing: "0.03em",
                       }}
                     >
-                      <strong style={{ fontSize: 16 }}>
-                        {review.reviewer_name}
-                      </strong>
-                      <span style={{ fontSize: 13, color: "var(--muted)" }}>
-                        {review.reviewer_role}
-                        {review.instrument ? ` · ${review.instrument}` : ""}
-                        {review.location ? ` · ${review.location}` : ""}
-                      </span>
-                    </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <StarRow rating={review.rating} />
-                      <Pill
-                        tone={
-                          review.status === "approved"
-                            ? "ok"
-                            : review.status === "pending"
-                            ? "warn"
-                            : "danger"
-                        }
+                      {getInitials(review.reviewer_name)}
+                    </span>
+                    <div style={{ display: "grid", gap: 4 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          flexWrap: "wrap",
+                        }}
                       >
-                        {review.status}
-                      </Pill>
-                      {review.is_featured && (
-                        <Pill tone="info">Featured on Home</Pill>
-                      )}
-                      {review.is_verified && (
-                        <Pill tone="ok">Verified</Pill>
-                      )}
-                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                        <Clock3
-                          size={12}
-                          aria-hidden="true"
-                          style={{ verticalAlign: "-2px", marginRight: 4 }}
-                        />
-                        {niceDate(review.created_at)}
-                      </span>
+                        <strong style={{ fontSize: 16 }}>
+                          {review.reviewer_name}
+                        </strong>
+                        <span style={{ fontSize: 13, color: "var(--muted)" }}>
+                          {review.reviewer_role}
+                          {review.instrument ? ` · ${review.instrument}` : ""}
+                          {review.location ? ` · ${review.location}` : ""}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <StarRow rating={review.rating} />
+                        <Pill
+                          tone={
+                            review.status === "approved"
+                              ? "ok"
+                              : review.status === "pending"
+                              ? "warn"
+                              : "danger"
+                          }
+                        >
+                          {review.status}
+                        </Pill>
+                        {review.is_featured && (
+                          <Pill tone="info">Featured on Home</Pill>
+                        )}
+                        {review.is_verified && (
+                          <Pill tone="ok">Verified</Pill>
+                        )}
+                        <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                          <Clock3
+                            size={12}
+                            aria-hidden="true"
+                            style={{ verticalAlign: "-2px", marginRight: 4 }}
+                          />
+                          {niceDate(review.created_at)}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
