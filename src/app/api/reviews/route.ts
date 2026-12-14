@@ -7,6 +7,7 @@ import {
 } from "@/lib/supabase/server";
 import {
   REVIEW_MANAGER_ROLES,
+  REVIEW_VIDEO_BUCKET,
   adminCreateReviewSchema,
   adminPatchReviewSchema,
   computeReviewStats,
@@ -91,6 +92,29 @@ export async function GET(request: Request) {
       );
     }
 
+    // Batch-sign video URLs so staff can preview videos before approving
+    const videoPaths = filtered
+      .map((r) => r.video_path)
+      .filter((p): p is string => Boolean(p));
+
+    if (videoPaths.length > 0) {
+      const signedRes = await admin.storage
+        .from(REVIEW_VIDEO_BUCKET)
+        .createSignedUrls(videoPaths, 3600);
+      if (signedRes.data) {
+        const urlMap = new Map<string, string>();
+        for (const item of signedRes.data) {
+          if (item.path && item.signedUrl) {
+            urlMap.set(item.path, item.signedUrl);
+          }
+        }
+        filtered = filtered.map((r) => ({
+          ...r,
+          video_url: r.video_path ? urlMap.get(r.video_path) ?? null : null,
+        }));
+      }
+    }
+
     return reply({ reviews: filtered, counts, stats });
   } catch (err) {
     console.error("GET /api/reviews error:", err);
@@ -133,13 +157,17 @@ export async function POST(request: Request) {
         rating: data.rating,
         title: data.title,
         comment: data.comment,
+        video_path: data.video_path,
+        video_mime_type: data.video_mime_type,
+        video_size_bytes: data.video_size_bytes,
         status: data.status,
         is_featured: data.is_featured,
         is_verified: data.is_verified,
         source: "admin",
         submitted_by_user_id: profile.id,
         reviewed_by: data.status === "pending" ? null : profile.id,
-        reviewed_at: data.status === "pending" ? null : new Date().toISOString(),
+        reviewed_at:
+          data.status === "pending" ? null : new Date().toISOString(),
       })
       .select("*")
       .single();
@@ -223,6 +251,12 @@ export async function DELETE(request: Request) {
     }
 
     const admin = provisioningClient();
+    const existing = await admin
+      .from("pw_website_reviews")
+      .select("video_path")
+      .eq("id", id)
+      .maybeSingle();
+
     const { error } = await admin
       .from("pw_website_reviews")
       .delete()
@@ -231,6 +265,15 @@ export async function DELETE(request: Request) {
     if (error) {
       console.error("Failed to delete review:", error);
       return reply({ error: "Could not delete review." }, 500);
+    }
+
+    // Best-effort storage cleanup if a video was attached
+    const videoPath = existing.data?.video_path;
+    if (videoPath) {
+      await admin.storage
+        .from(REVIEW_VIDEO_BUCKET)
+        .remove([videoPath])
+        .catch(() => undefined);
     }
 
     return reply({ ok: true, id });

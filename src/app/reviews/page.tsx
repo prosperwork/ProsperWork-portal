@@ -11,11 +11,16 @@ import {
   ShieldCheck,
   Star,
   Trash2,
+  Upload,
+  Video,
   XCircle,
 } from "lucide-react";
+import { ConfirmModal } from "../_components/ConfirmModal";
 import { PortalModal } from "../_components/PortalModal";
 import { Empty, Pill, SectionTitle, niceDate } from "../_lib/portal-formatters";
 import {
+  ALLOWED_REVIEW_VIDEO_TYPES,
+  MAX_REVIEW_VIDEO_BYTES,
   REVIEWER_ROLES,
   type ReviewStats,
   type ReviewStatus,
@@ -90,6 +95,10 @@ export default function WebsiteReviewsPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WebsiteReviewRecord | null>(
+    null
+  );
+  const [deleteError, setDeleteError] = useState("");
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
 
@@ -104,8 +113,16 @@ export default function WebsiteReviewsPage() {
   const [newRating, setNewRating] = useState(5);
   const [newTitle, setNewTitle] = useState("");
   const [newComment, setNewComment] = useState("");
+  const [newVideoFile, setNewVideoFile] = useState<File | null>(null);
+  const [newVideoPreview, setNewVideoPreview] = useState<string | null>(null);
   const [newFeatured, setNewFeatured] = useState(true);
   const [newVerified, setNewVerified] = useState(true);
+
+  useEffect(() => {
+    return () => {
+      if (newVideoPreview) URL.revokeObjectURL(newVideoPreview);
+    };
+  }, [newVideoPreview]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -180,29 +197,31 @@ export default function WebsiteReviewsPage() {
     }
   };
 
-  const deleteReview = async (review: WebsiteReviewRecord) => {
-    if (
-      !window.confirm(
-        `Permanently delete the review by ${review.reviewer_name}?`
-      )
-    ) {
-      return;
-    }
+  const confirmDeleteReview = async () => {
+    if (!deleteTarget) return;
+    const review = deleteTarget;
     setBusyId(review.id);
+    setDeleteError("");
     setError("");
     try {
-      const res = await fetch(`/api/reviews?id=${encodeURIComponent(review.id)}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
+      const res = await fetch(
+        `/api/reviews?id=${encodeURIComponent(review.id)}`,
+        {
+          method: "DELETE",
+          credentials: "include",
+        }
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || "Failed to delete review.");
       }
+      setDeleteTarget(null);
       showToast("Review deleted.");
       await loadReviews(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete review.");
+      setDeleteError(
+        err instanceof Error ? err.message : "Failed to delete review."
+      );
     } finally {
       setBusyId(null);
     }
@@ -213,6 +232,45 @@ export default function WebsiteReviewsPage() {
     setCreateBusy(true);
     setCreateError("");
     try {
+      let video_path: string | null = null;
+      let video_mime_type: string | null = null;
+      let video_size_bytes: number | null = null;
+
+      if (newVideoFile) {
+        const mime = newVideoFile.type || "video/mp4";
+        if (
+          !(ALLOWED_REVIEW_VIDEO_TYPES as readonly string[]).includes(mime)
+        ) {
+          throw new Error("Please upload an MP4, WebM, or MOV video file.");
+        }
+        if (newVideoFile.size > MAX_REVIEW_VIDEO_BYTES) {
+          throw new Error("Video must be 50 MB or smaller.");
+        }
+        const urlRes = await fetch("/api/public/reviews/upload-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contentType: mime,
+            sizeBytes: newVideoFile.size,
+          }),
+        });
+        const urlData = await urlRes.json().catch(() => ({}));
+        if (!urlRes.ok || !urlData.signedUrl || !urlData.path) {
+          throw new Error(urlData.error || "Could not prepare video upload.");
+        }
+        const putRes = await fetch(urlData.signedUrl, {
+          method: "PUT",
+          headers: { "Content-Type": mime },
+          body: newVideoFile,
+        });
+        if (!putRes.ok) {
+          throw new Error("Video upload failed. Please try again.");
+        }
+        video_path = urlData.path;
+        video_mime_type = mime;
+        video_size_bytes = newVideoFile.size;
+      }
+
       const res = await fetch("/api/reviews", {
         method: "POST",
         credentials: "include",
@@ -225,6 +283,9 @@ export default function WebsiteReviewsPage() {
           rating: newRating,
           title: newTitle || null,
           comment: newComment,
+          video_path,
+          video_mime_type,
+          video_size_bytes,
           status: "approved",
           is_featured: newFeatured,
           is_verified: newVerified,
@@ -242,6 +303,11 @@ export default function WebsiteReviewsPage() {
       setNewRating(5);
       setNewTitle("");
       setNewComment("");
+      setNewVideoFile(null);
+      if (newVideoPreview) {
+        URL.revokeObjectURL(newVideoPreview);
+        setNewVideoPreview(null);
+      }
       setNewFeatured(true);
       setNewVerified(true);
       showToast("Review published to the website.");
@@ -525,6 +591,9 @@ export default function WebsiteReviewsPage() {
                         {review.is_verified && (
                           <Pill tone="ok">Verified</Pill>
                         )}
+                        {review.video_path && (
+                          <Pill tone="info">Video</Pill>
+                        )}
                         <span style={{ fontSize: 12, color: "var(--muted)" }}>
                           <Clock3
                             size={12}
@@ -613,7 +682,10 @@ export default function WebsiteReviewsPage() {
                       className="btn ghost"
                       disabled={isBusy}
                       aria-label={`Delete review by ${review.reviewer_name}`}
-                      onClick={() => void deleteReview(review)}
+                      onClick={() => {
+                        setDeleteError("");
+                        setDeleteTarget(review);
+                      }}
                       style={{ color: "#b91c1c" }}
                     >
                       <Trash2 size={14} aria-hidden="true" />
@@ -627,15 +699,41 @@ export default function WebsiteReviewsPage() {
                   </div>
                 )}
 
-                <p
-                  style={{
-                    margin: 0,
-                    lineHeight: 1.6,
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {review.comment}
-                </p>
+                {review.video_url && (
+                  <div
+                    style={{
+                      maxWidth: 480,
+                      borderRadius: 12,
+                      overflow: "hidden",
+                      border: "1px solid var(--border)",
+                      background: "#0a2e22",
+                    }}
+                  >
+                    <video
+                      src={review.video_url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      style={{
+                        width: "100%",
+                        maxHeight: 300,
+                        display: "block",
+                      }}
+                    />
+                  </div>
+                )}
+
+                {review.comment && (
+                  <p
+                    style={{
+                      margin: 0,
+                      lineHeight: 1.6,
+                      whiteSpace: "pre-wrap",
+                    }}
+                  >
+                    {review.comment}
+                  </p>
+                )}
               </article>
             );
           })}
@@ -780,18 +878,76 @@ export default function WebsiteReviewsPage() {
             </label>
 
             <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-              <span>Review *</span>
+              <span>Review {newVideoFile ? "(optional with video)" : "*"}</span>
               <textarea
                 className="input"
-                required
+                required={!newVideoFile}
                 rows={4}
-                minLength={10}
+                minLength={newVideoFile ? 0 : 10}
                 maxLength={1200}
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
                 placeholder="Write the parent or student's review..."
               />
             </label>
+
+            <div style={{ display: "grid", gap: 6, fontSize: 13 }}>
+              <span>Video review (optional, MP4/WebM/MOV, max 50 MB)</span>
+              <label
+                className="btn ghost"
+                style={{
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  borderStyle: "dashed",
+                }}
+              >
+                <Upload size={14} aria-hidden="true" />
+                {newVideoFile
+                  ? `${newVideoFile.name} (${(
+                      newVideoFile.size /
+                      (1024 * 1024)
+                    ).toFixed(1)} MB)`
+                  : "Choose video file"}
+                <input
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    if (newVideoPreview) URL.revokeObjectURL(newVideoPreview);
+                    setNewVideoFile(file);
+                    setNewVideoPreview(file ? URL.createObjectURL(file) : null);
+                  }}
+                />
+              </label>
+              {newVideoPreview && (
+                <div style={{ display: "grid", gap: 6 }}>
+                  <video
+                    src={newVideoPreview}
+                    controls
+                    playsInline
+                    style={{
+                      width: "100%",
+                      maxHeight: 200,
+                      borderRadius: 10,
+                      background: "#0a2e22",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => {
+                      if (newVideoPreview) URL.revokeObjectURL(newVideoPreview);
+                      setNewVideoFile(null);
+                      setNewVideoPreview(null);
+                    }}
+                  >
+                    <Video size={14} aria-hidden="true" />
+                    Remove video
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
               <label
@@ -852,6 +1008,27 @@ export default function WebsiteReviewsPage() {
             </div>
         </form>
       </PortalModal>
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Website Review"
+        message={
+          deleteTarget
+            ? `Permanently delete the review by ${deleteTarget.reviewer_name}? This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete Review"
+        cancelLabel="Cancel"
+        tone="danger"
+        busy={Boolean(deleteTarget && busyId === deleteTarget.id)}
+        error={deleteError}
+        onConfirm={confirmDeleteReview}
+        onCancel={() => {
+          if (deleteTarget && busyId === deleteTarget.id) return;
+          setDeleteTarget(null);
+          setDeleteError("");
+        }}
+      />
     </div>
   );
 }

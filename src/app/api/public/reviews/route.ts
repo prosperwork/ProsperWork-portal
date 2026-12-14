@@ -1,44 +1,14 @@
 import { NextResponse } from "next/server";
 import { provisioningClient } from "@/lib/supabase/server";
 import {
+  REVIEW_VIDEO_BUCKET,
+  buildPublicReviewsCorsHeaders,
   computeReviewStats,
   publicReviewSubmitSchema,
   type PublicWebsiteReview,
 } from "@/lib/academy/reviews";
 
 export const dynamic = "force-dynamic";
-
-const ALLOWED_ORIGINS = new Set(
-  [
-    "https://www.prosperworkmusic.com",
-    "https://prosperworkmusic.com",
-    "http://localhost:5173",
-    "http://localhost:4173",
-    "http://127.0.0.1:5173",
-    "http://127.0.0.1:4173",
-    process.env.WEBSITE_ORIGIN,
-    process.env.NEXT_PUBLIC_WEBSITE_URL,
-  ].filter((origin): origin is string => Boolean(origin))
-);
-
-function corsHeaders(request: Request): Record<string, string> {
-  const origin = request.headers.get("origin");
-  const allowOrigin =
-    origin &&
-    (ALLOWED_ORIGINS.has(origin) ||
-      origin.endsWith(".prosperworkmusic.com") ||
-      origin.endsWith(".vercel.app"))
-      ? origin
-      : "https://www.prosperworkmusic.com";
-
-  return {
-    "Access-Control-Allow-Origin": allowOrigin,
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Max-Age": "86400",
-    Vary: "Origin",
-  };
-}
 
 // Simple per-IP in-memory rate limit: max 5 review submissions per 15 minutes
 const RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -69,13 +39,13 @@ function isRateLimited(ip: string): boolean {
 export async function OPTIONS(request: Request) {
   return new NextResponse(null, {
     status: 204,
-    headers: corsHeaders(request),
+    headers: buildPublicReviewsCorsHeaders(request),
   });
 }
 
 export async function GET(request: Request) {
   const headers = {
-    ...corsHeaders(request),
+    ...buildPublicReviewsCorsHeaders(request),
     "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
   };
 
@@ -99,7 +69,7 @@ export async function GET(request: Request) {
         let query = admin
           .from("pw_website_reviews")
           .select(
-            "id,reviewer_name,reviewer_role,instrument,location,rating,title,comment,is_featured,is_verified,created_at"
+            "id,reviewer_name,reviewer_role,instrument,location,rating,title,comment,video_path,video_mime_type,is_featured,is_verified,created_at"
           )
           .eq("status", "approved")
           .order("is_featured", { ascending: false })
@@ -123,8 +93,58 @@ export async function GET(request: Request) {
       );
     }
 
+    const rawRows = (reviewsRes.data || []) as Array<{
+      id: string;
+      reviewer_name: string;
+      reviewer_role: string;
+      instrument: string | null;
+      location: string | null;
+      rating: number;
+      title: string | null;
+      comment: string;
+      video_path: string | null;
+      video_mime_type: string | null;
+      is_featured: boolean;
+      is_verified: boolean;
+      created_at: string;
+    }>;
+
+    // Sign approved review video URLs in a single batch call (1-hour TTL)
+    const videoPaths = rawRows
+      .map((r) => r.video_path)
+      .filter((p): p is string => Boolean(p));
+
+    const signedUrlMap = new Map<string, string>();
+    if (videoPaths.length > 0) {
+      const signedRes = await admin.storage
+        .from(REVIEW_VIDEO_BUCKET)
+        .createSignedUrls(videoPaths, 3600);
+      if (signedRes.data) {
+        for (const item of signedRes.data) {
+          if (item.path && item.signedUrl) {
+            signedUrlMap.set(item.path, item.signedUrl);
+          }
+        }
+      }
+    }
+
+    const reviews: PublicWebsiteReview[] = rawRows.map((row) => ({
+      id: row.id,
+      reviewer_name: row.reviewer_name,
+      reviewer_role: row.reviewer_role,
+      instrument: row.instrument,
+      location: row.location,
+      rating: row.rating,
+      title: row.title,
+      comment: row.comment,
+      video_url: row.video_path ? signedUrlMap.get(row.video_path) ?? null : null,
+      video_mime_type: row.video_mime_type,
+      is_featured: row.is_featured,
+      is_verified: row.is_verified,
+      created_at: row.created_at,
+    }));
+
     const stats = computeReviewStats(statsRes.data || []);
-    const reviews = (reviewsRes.data || []) as PublicWebsiteReview[];
 
     return NextResponse.json({ reviews, stats }, { status: 200, headers });
   } catch (err) {
@@ -138,7 +158,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const headers = {
-    ...corsHeaders(request),
+    ...buildPublicReviewsCorsHeaders(request),
     "Cache-Control": "no-store",
   };
 
@@ -201,6 +221,9 @@ export async function POST(request: Request) {
       rating: reviewData.rating,
       title: reviewData.title,
       comment: reviewData.comment,
+      video_path: reviewData.video_path,
+      video_mime_type: reviewData.video_mime_type,
+      video_size_bytes: reviewData.video_size_bytes,
       status: "pending",
       is_featured: false,
       is_verified: false,
