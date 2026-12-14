@@ -32,6 +32,7 @@ const PROTECTED_PATHS = new Set([
   "/communications",
   "/manual",
   "/complaints",
+  "/reviews",
   "/history",
   "/profile",
 ]);
@@ -184,6 +185,7 @@ export const config = {
     "/communications",
     "/manual",
     "/complaints",
+    "/reviews",
     "/history",
     "/profile",
     "/login",
