@@ -22,6 +22,7 @@ import {
   Settings2,
   ShieldCheck,
   Sliders,
+  Star,
   Wallet,
 } from "lucide-react";
 import type { Role } from "@/lib/types";
@@ -351,6 +352,31 @@ export const portalNavigation: PortalNavigationItem[] = [
     group: "Families & Growth",
     permission: "workspace.communications",
     roles: ["super_admin", "sales_marketing"],
+  },
+  {
+    href: "/reviews",
+    label: "Website Reviews",
+    icon: Star,
+    group: "Families & Growth",
+    permission: "workspace.reviews",
+    roles: [
+      "super_admin",
+      "owner",
+      "general_manager",
+      "head_admin",
+      "admin",
+      "sales_marketing",
+      "social_media",
+    ],
+    alwaysAllowRoles: [
+      "super_admin",
+      "owner",
+      "general_manager",
+      "head_admin",
+      "admin",
+      "sales_marketing",
+      "social_media",
+    ],
   },
 
   // Finance & Payroll
