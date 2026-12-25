@@ -933,7 +933,7 @@ export default function WebsiteReviewsPage() {
                   maxLength={80}
                   value={newLocation}
                   onChange={(e) => setNewLocation(e.target.value)}
-                  placeholder="e.g. Lagos, Nigeria or London, UK"
+                  placeholder="e.g. Texas, USA or London, UK"
                 />
               </label>
             </div>
