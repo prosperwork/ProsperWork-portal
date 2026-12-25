@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowUpDown,
@@ -175,6 +175,8 @@ export default function LeadsView({
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [activeDropdownLeadId, setActiveDropdownLeadId] = useState<string | null>(null);
   const [syncingMeta, setSyncingMeta] = useState(false);
+  const syncingMetaRef = useRef(false);
+  const lastMetaSyncRef = useRef(0);
   const [updatingStageLeadId, setUpdatingStageLeadId] = useState<string | null>(null);
 
   // Active Music Teachers from Academy Staff
@@ -947,7 +949,9 @@ export default function LeadsView({
 
   // Meta leads sync action (can run manually or silently in background)
   const handleSyncMeta = async (silent = false) => {
-    if (syncingMeta) return;
+    if (syncingMetaRef.current) return;
+    syncingMetaRef.current = true;
+    lastMetaSyncRef.current = Date.now();
     setSyncingMeta(true);
     if (!silent) {
       notify("Connecting to Meta Graph API and synchronizing leads...");
@@ -981,18 +985,33 @@ export default function LeadsView({
         notify(`Meta sync error: ${message}`);
       }
     } finally {
+      syncingMetaRef.current = false;
       setSyncingMeta(false);
     }
   };
 
+  // Keep latest sync callback accessible from intervals without re-registering timers
+  const handleSyncMetaRef = useRef(handleSyncMeta);
+  handleSyncMetaRef.current = handleSyncMeta;
+
   // Automated Real-Time Background Synchronization:
-  // 1. Instantly reloads view when tab gains focus
-  // 2. Polls local database every 20 seconds for new webhook arrivals
-  // 3. Reconciles with Meta Graph API in the background every 3 minutes
+  // 1. Triggers an immediate silent Meta sync on mount (for admins / sales)
+  // 2. Reloads view & syncs Meta (throttled to 30s) when tab gains focus
+  // 3. Polls local database every 20 seconds for new webhook arrivals
+  // 4. Reconciles with Meta Graph API in the background every 60 seconds
   useEffect(() => {
+    const canSyncMeta = adminAccess || role === "sales_marketing";
+
+    if (canSyncMeta && document.visibilityState === "visible") {
+      void handleSyncMetaRef.current(true);
+    }
+
     const handleVisibility = () => {
-      if (document.visibilityState === "visible" && reload) {
-        void reload();
+      if (document.visibilityState === "visible") {
+        if (reload) void reload();
+        if (canSyncMeta && Date.now() - lastMetaSyncRef.current > 30000) {
+          void handleSyncMetaRef.current(true);
+        }
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
@@ -1004,10 +1023,10 @@ export default function LeadsView({
     }, 20000);
 
     const metaReconcileInterval = setInterval(() => {
-      if (document.visibilityState === "visible" && (adminAccess || role === "sales_marketing")) {
-        void handleSyncMeta(true);
+      if (document.visibilityState === "visible" && canSyncMeta) {
+        void handleSyncMetaRef.current(true);
       }
-    }, 180000);
+    }, 60000);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
