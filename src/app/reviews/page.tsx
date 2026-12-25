@@ -5,6 +5,7 @@ import {
   Award,
   Check,
   Clock3,
+  MapPin,
   Plus,
   RefreshCw,
   Search,
@@ -117,6 +118,10 @@ export default function WebsiteReviewsPage() {
   const [newVideoPreview, setNewVideoPreview] = useState<string | null>(null);
   const [newFeatured, setNewFeatured] = useState(true);
   const [newVerified, setNewVerified] = useState(true);
+
+  // Inline location editor state
+  const [editingLocId, setEditingLocId] = useState<string | null>(null);
+  const [editingLocValue, setEditingLocValue] = useState("");
 
   useEffect(() => {
     return () => {
@@ -565,6 +570,57 @@ export default function WebsiteReviewsPage() {
                           {review.location ? ` · ${review.location}` : ""}
                         </span>
                       </div>
+                      {editingLocId === review.id && (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            await updateReview(
+                              review.id,
+                              { location: editingLocValue.trim() || null },
+                              "Review location updated."
+                            );
+                            setEditingLocId(null);
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                            flexWrap: "wrap",
+                            marginTop: 4,
+                          }}
+                        >
+                          <input
+                            type="text"
+                            value={editingLocValue}
+                            onChange={(e) => setEditingLocValue(e.target.value)}
+                            placeholder="e.g. London, UK or Texas, USA"
+                            maxLength={80}
+                            style={{
+                              padding: "4px 8px",
+                              fontSize: 12,
+                              borderRadius: 6,
+                              border: "1px solid var(--line)",
+                              minWidth: 190,
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            className="btn primary"
+                            disabled={isBusy}
+                            style={{ padding: "4px 10px", fontSize: 12 }}
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            onClick={() => setEditingLocId(null)}
+                            style={{ padding: "4px 8px", fontSize: 12 }}
+                          >
+                            Cancel
+                          </button>
+                        </form>
+                      )}
                       <div
                         style={{
                           display: "flex",
@@ -676,6 +732,22 @@ export default function WebsiteReviewsPage() {
                     >
                       <ShieldCheck size={14} aria-hidden="true" />
                       {review.is_verified ? "Unverify" : "Verify"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      disabled={isBusy}
+                      onClick={() => {
+                        if (editingLocId === review.id) {
+                          setEditingLocId(null);
+                        } else {
+                          setEditingLocId(review.id);
+                          setEditingLocValue(review.location || "");
+                        }
+                      }}
+                    >
+                      <MapPin size={14} aria-hidden="true" />
+                      {review.location ? "Edit Location" : "Add Location"}
                     </button>
                     <button
                       type="button"
